@@ -1,0 +1,7 @@
+﻿kelas,rentang_slope_deg,keterangan,piksel,luas_km2,persen
+1,0-8,Datar,2616424,2354.78,65.88
+2,8-15,Landai,628440,565.6,15.82
+3,15-25,Sedang,506870,456.18,12.76
+4,25-45,Curam,211733,190.56,5.33
+5,>45,Sangat Curam,7801,7.02,0.2
+Total,,,3971268,3574.14,100.0

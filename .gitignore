@@ -1,0 +1,65 @@
+# ============================================================
+# Land Erosion Susceptibility Analysis - Kabupaten Banyuwangi
+# ============================================================
+
+# --- Data mentah & hasil antara ---------------------------------
+# Data Tugas/ ~700 MB (DEM saja >600 MB); jangan pernah di-commit.
+Data Tugas/
+01_Prepared/
+02_Analysis/
+
+# --- Raster & vektor besar di mana pun ---------------------------
+*.tif
+*.tiff
+*.gpkg
+*.gpkg-wal
+*.gpkg-shm
+*.aux.xml
+*.ovr
+*.qgd
+
+# --- Gambar laporan yang dibuat ulang oleh make_report.py --------
+03_Output/Report/figures/*_crop.png
+
+# --- Python ------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+env/
+ENV/
+.python-version
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+*.log
+*.pkl
+*.joblib
+
+# --- Environment -------------------------------------------------
+.env
+.env.*
+!.env.example
+!.env.template
+
+# --- QGIS --------------------------------------------------------
+*.qgz~
+*.qgs~
+*.autosave
+*.qgz.lock
+*.qgs.lock
+.qgis2/
+.qgis3/
+.local/
+
+# --- Office / OS -------------------------------------------------
+~$*
+Thumbs.db
+desktop.ini
