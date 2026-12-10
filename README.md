@@ -66,8 +66,7 @@ Land-Erosion Analysis/
 ├── .env.example                # contoh konfigurasi path/CRS (salin ke .env)
 ├── .gitignore
 ├── requirements.txt            # dependensi Python opsional
-├── README.md
-└── TODO.md                     # checklist progres
+└── README.md
 ```
 
 **Aturan:** folder `Data Tugas/` read-only. Semua hasil tulis ke `01_Prepared/` ke atas.
@@ -89,7 +88,7 @@ copy .env.example .env
 
 | Di-track Git | Di-ignore Git |
 |---|---|
-| `04_Scripts/`, `docs/`, README, TODO, `.env.example` | `Data Tugas/` (±708 MB) |
+| `04_Scripts/`, `docs/`, README, `.env.example` | `Data Tugas/` (±708 MB) |
 | `03_Output/Maps/*.png` + `land_erosion_bwi.qgz` | `01_Prepared/` (±24 MB) |
 | `03_Output/Tables/*.csv` | `02_Analysis/` (±527 MB) |
 | `03_Output/Graphs/*.png` | `*.tif`, `*.gpkg`, `*.aux.xml` |
@@ -174,7 +173,7 @@ Tidak dipakai: `roads.shp`, `places.shp`, `pois.shp`, seluruh dataset Jawa Tenga
 
 ## Status
 
-Lihat [TODO.md](TODO.md) untuk progres dan langkah berikutnya.
+`TODO.md` ada di lokasi proyek, tetapi di-ignore Git (hanya baca oleh pemilik proyek).
 
 ## Membangun Ulang Output
 
