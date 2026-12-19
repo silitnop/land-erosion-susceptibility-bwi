@@ -197,14 +197,68 @@ def graph3():
     print(f"[OK] {out}")
 
 
+def graph3b():
+    """Komposisi luas kelas elevasi dan aspect (input: tab7b, tab7c)."""
+    elev = read_csv("tab7b_elevasi_area.csv")[:-1]
+    asp = read_csv("tab7c_aspect_area.csv")[:-1]
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.2, 5.1),
+                                   gridspec_kw={"width_ratios": [1, 1.25]})
+    c_elev = ["#ffffcc", "#fed976", "#feb24c", "#fd8d3c", "#bd0026"]
+    c_asp = ["#4575b4", "#74add1", "#abd9e9", "#fee090", "#fdae61",
+             "#f46d43", "#d73027", "#a50026", "#cccccc"]
+
+    labs1 = [r["rentang"].replace("-", "\u2013") for r in elev]
+    val1 = [float(r["persen"]) for r in elev]
+    y1 = np.arange(len(labs1))
+    ax1.barh(y1, val1, height=0.68, color=c_elev, edgecolor="#555555", linewidth=0.6)
+    for yi, v in zip(y1, val1):
+        ax1.text(v + 0.8, yi, n1(v) + "%", va="center", fontsize=9.5)
+    ax1.set_yticks(y1)
+    ax1.set_yticklabels(labs1, fontsize=9.5)
+    ax1.invert_yaxis()
+    ax1.set_xlim(0, 55)
+    ax1.set_xlabel("Persentase luas wilayah (%)", fontsize=10)
+    ax1.set_title("Kelas elevasi", fontsize=11.5, fontweight="bold")
+    ax1.xaxis.grid(True, linestyle="--", alpha=0.5)
+    ax1.set_axisbelow(True)
+    for side in ("top", "right"):
+        ax1.spines[side].set_visible(False)
+
+    labs2 = ["Datar (< 2\u00b0)" if r["kelas"] == "9" else r["arah"] for r in asp]
+    val2 = [float(r["persen"]) for r in asp]
+    y2 = np.arange(len(labs2))
+    ax2.barh(y2, val2, height=0.68, color=c_asp, edgecolor="#555555", linewidth=0.6)
+    for yi, v in zip(y2, val2):
+        ax2.text(v + 0.5, yi, n1(v) + "%", va="center", fontsize=9.2)
+    ax2.set_yticks(y2)
+    ax2.set_yticklabels(labs2, fontsize=9.5)
+    ax2.invert_yaxis()
+    ax2.set_xlim(0, 32)
+    ax2.set_xlabel("Persentase luas wilayah (%)", fontsize=10)
+    ax2.set_title("Kelas aspect (arah hadap lereng)", fontsize=11.5, fontweight="bold")
+    ax2.xaxis.grid(True, linestyle="--", alpha=0.5)
+    ax2.set_axisbelow(True)
+    for side in ("top", "right"):
+        ax2.spines[side].set_visible(False)
+
+    fig.suptitle("Komposisi luas kelas elevasi dan aspect Kabupaten Banyuwangi",
+                 fontsize=13, fontweight="bold", y=0.99)
+    fig.tight_layout(rect=(0, 0, 1, 0.95))
+    out = GRA / "graph3b_elev_aspect.png"
+    fig.savefig(out, dpi=DPI, bbox_inches="tight")
+    plt.close(fig)
+    print(f"[OK] {out}")
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--only", choices=["graph1", "graph2", "graph3"],
+    ap.add_argument("--only", choices=["graph1", "graph2", "graph3", "graph3b"],
                     help="buat satu grafik saja")
     args = ap.parse_args()
     GRA.mkdir(parents=True, exist_ok=True)
 
-    todo = {"graph1": graph1, "graph2": graph2, "graph3": graph3}
+    todo = {"graph1": graph1, "graph2": graph2, "graph3": graph3, "graph3b": graph3b}
     for name, fn in todo.items():
         if args.only and args.only != name:
             continue

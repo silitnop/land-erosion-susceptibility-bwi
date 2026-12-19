@@ -254,6 +254,28 @@ if "inverted" not in type(kab.renderer()).__name__.lower():
 dem = ensure_raster("DEM 30 m", os.path.join(PRAS, "bwi_dem_30m.tif"))
 style_hillshade(dem)
 
+elevasi = ensure_raster("Kelas Elevasi", os.path.join(TER, "bwi_elev_class.tif"))
+style_discrete(elevasi, [
+    (0.5, "#ffffcc", "0\u2013100 m"),
+    (1.5, "#fed976", "100\u2013500 m"),
+    (2.5, "#feb24c", "500\u20131.000 m"),
+    (3.5, "#fd8d3c", "1.000\u20132.000 m"),
+    (4.5, "#bd0026", "> 2.000 m"),
+], 0.5, 5.5)
+
+aspek = ensure_raster("Kelas Aspect", os.path.join(TER, "bwi_aspect_class.tif"))
+style_discrete(aspek, [
+    (0.5, "#4575b4", "Utara"),
+    (1.5, "#74add1", "Timur Laut"),
+    (2.5, "#abd9e9", "Timur"),
+    (3.5, "#fee090", "Tenggara"),
+    (4.5, "#fdae61", "Selatan"),
+    (5.5, "#f46d43", "Barat Daya"),
+    (6.5, "#d73027", "Barat"),
+    (7.5, "#a50026", "Barat Laut"),
+    (8.5, "#cccccc", "Datar (lereng < 2\u00b0)"),
+], 0.5, 9.5)
+
 lereng = ensure_raster("Kelas Lereng", os.path.join(TER, "bwi_slope_class.tif"))
 style_discrete(lereng, [
     (0.5, "#1a9850", "0\u20138\u00b0"),
@@ -335,7 +357,7 @@ except Exception as e:
     fail("label kecamatan", e)
 
 no_feature_count()
-ok("layer siap: %s" % ", ".join(l.name() for l in (kab, kec, dem, lereng, hujan, lahan, pop)))
+ok("layer siap: %s" % ", ".join(l.name() for l in (kab, kec, dem, elevasi, aspek, lereng, hujan, lahan, pop)))
 
 
 # ------------------------------------------------------------------ layout
@@ -352,15 +374,23 @@ def fit_extent(ext, aspect):
 
 def new_layout(name):
     lm = PROJ.layoutManager()
-    for L in lm.layouts():
+    for L in list(lm.layouts()):
         if L.name().lower() == name.lower():
+            print("  [dbg] removing layout", L.name(), flush=True)
             lm.removeLayout(L)
+            print("  [dbg] removed", flush=True)
             break
+    print("  [dbg] creating layout", flush=True)
     lay = QgsPrintLayout(PROJ)
+    print("  [dbg] created", flush=True)
     lay.initializeDefaults()
+    print("  [dbg] defaults", flush=True)
     lay.setName(name)
+    print("  [dbg] name", flush=True)
     lay.pageCollection().page(0).setPageSize(QgsLayoutSize(PW, PH, mm))
+    print("  [dbg] page size", flush=True)
     lm.addLayout(lay)
+    print("  [dbg] added layout", flush=True)
     return lay
 
 
@@ -438,7 +468,10 @@ def build(name, title, subtitle, visible_names, legend_names, legend_title,
         p.setItemVisibilityChecked(True)
         p = p.parent()
 
+    dbg = lambda m: print("  [dbg] " + m, flush=True)
+    dbg("new_layout")
     lay = new_layout(name)
+    dbg("new_layout ok")
 
     ext = kab.extent()
     ext = ext.buffered(0.02 * max(ext.width(), ext.height()))
@@ -460,11 +493,13 @@ def build(name, title, subtitle, visible_names, legend_names, legend_title,
     m = QgsLayoutItemMap(lay)
     lay.addLayoutItem(m)
     place(m, x0, map_y, map_w, map_h)
+    dbg("m extent")
     m.setExtent(fit_extent(ext, map_w / map_h))
     m.setBackgroundEnabled(True)
     m.setBackgroundColor(QColor(255, 255, 255))
     m.setFrameEnabled(True)
     m.setFrameStrokeWidth(QgsLayoutMeasurement(0.25, mm))
+    dbg("m configured")
 
     # ------------------------------------------------ legenda
     lg = QgsLayoutItemLegend(lay)
@@ -489,6 +524,7 @@ def build(name, title, subtitle, visible_names, legend_names, legend_title,
     except Exception:
         pass
     set_legend_font(lg, item_pt, 11)
+    dbg("legend font set")
 
     if cloned:
         try:
@@ -513,6 +549,7 @@ def build(name, title, subtitle, visible_names, legend_names, legend_title,
         lg.adjustBoxSize()
     except Exception:
         pass
+    dbg("legend ready")
 
     # ------------------------------------------------ judul & teks
     f_t = qfont(15 if len(title) < 48 else 13, bold=True)
@@ -533,15 +570,17 @@ def build(name, title, subtitle, visible_names, legend_names, legend_title,
     s.setVAlign(Qt.AlignVCenter)
     place(s, MARGIN, 19.5, PW - 2 * MARGIN, 6)
 
-    f_o = qfont(6.5)
+    f_o = qfont(6.2)
     o = QgsLayoutItemLabel(lay)
     lay.addLayoutItem(o)
-    o.setText("Sistem koordinat: EPSG:32750 (WGS 84 / UTM 50S)   |   "
-              "Sumber: DEM SRTM 30 m, RBI tutupan lahan, data curah hujan   |   Analisis: QGIS 3.40")
+    o.setText("Sumber: SRTM 1 arc-second (2014); Kementerian Kehutanan (2011); data curah hujan simulasi; "
+              "BIG (2008, penduduk dummy). | Sistem koordinat: EPSG:32750 (WGS 84 / UTM 50S) | "
+              "Analisis: QGIS 3.40")
     o.setFont(f_o)
-    o.setHAlign(Qt.AlignLeft)
+    o.setHAlign(Qt.AlignHCenter)
     o.setVAlign(Qt.AlignVCenter)
-    place(o, x0, PH - 12, block_w, 5)
+    place(o, MARGIN, PH - 12, PW - 2 * MARGIN, 5)
+    dbg("labels done")
 
     # ------------------------------------------------ skala + north arrow
     sb = QgsLayoutItemScaleBar(lay)
@@ -563,6 +602,7 @@ def build(name, title, subtitle, visible_names, legend_names, legend_title,
         sb.applyDefaultSize(Qgis.DistanceUnit.Kilometers)
     except Exception as e:
         fail("ukuran skala", e)
+    dbg("scalebar done")
 
     pic = QgsLayoutItemPicture(lay)
     lay.addLayoutItem(pic)
@@ -578,10 +618,14 @@ def build(name, title, subtitle, visible_names, legend_names, legend_title,
     except Exception as e:
         fail("north arrow", e)
     place(pic, x0 + map_w - 19, map_y + 3, 16, 16)
+    dbg("north done")
 
     lay.refresh()
+    dbg("layout refreshed")
 
     png = os.path.join(OUT, out_png)
+    if os.path.exists(png):
+        os.remove(png)
     exp = QgsLayoutExporter(lay)
     st = QgsLayoutExporter.ImageExportSettings()
     st.dpi = 300
@@ -600,6 +644,16 @@ PETA = [
          sub="Klasifikasi lima kelas dari DEM SRTM 30 m; skor 1 (datar) sampai 5 (sangat terjal)",
          visible=["Kelas Lereng", KAB_NAME, KEC_NAME],
          legend=["Kelas Lereng"], legend_title="Kelas Lereng", columns=1, pt=9),
+    dict(name="map1b_elev", out="map1b_elev.png",
+         title="Kelas Elevasi Kabupaten Banyuwangi",
+         sub="Klasifikasi lima kelas dari DEM SRTM 30 m; 0\u2013100 m hingga di atas 2.000 m",
+         visible=["Kelas Elevasi", KAB_NAME, KEC_NAME],
+         legend=["Kelas Elevasi"], legend_title="Kelas Elevasi", columns=1, pt=9),
+    dict(name="map1c_aspect", out="map1c_aspect.png",
+         title="Kelas Aspect (Arah Hadap Lereng) Kabupaten Banyuwangi",
+         sub="Delapan arah mata angin dan kelas datar (lereng < 2\u00b0) dari DEM SRTM 30 m",
+         visible=["Kelas Aspect", KAB_NAME, KEC_NAME],
+         legend=["Kelas Aspect"], legend_title="Kelas Aspect", columns=1, pt=8.5),
     dict(name="map2_rain", out="map2_rain.png",
          title="Distribusi Curah Hujan Kabupaten Banyuwangi",
          sub="Interpolasi IDW (power 2) dari 210 titik hujan; rerata 2.385 mm/tahun",
@@ -607,7 +661,7 @@ PETA = [
          legend=["Curah Hujan"], legend_title="Curah Hujan", columns=1, pt=9),
     dict(name="map3_lc", out="map3_lc.png",
          title="Klasifikasi Tutupan Lahan Kabupaten Banyuwangi",
-         sub="Data RBI; skor kerentanan 1 (hutan) sampai 5 (tanah terbuka)",
+         sub="Tutupan lahan Kementerian Kehutanan (2011); skor kerentanan 1 (hutan) sampai 5 (tanah terbuka)",
          visible=["Tutupan Lahan", KAB_NAME, KEC_NAME],
          legend=["Tutupan Lahan"], legend_title="Tutupan Lahan", columns=2, pt=7),
     dict(name="map4_esi", out="map4_esi.png",
@@ -661,7 +715,7 @@ except Exception as e:
 # ------------------------------------------------------------- simpan project
 try:
     if PROJ.write():
-        ok("project tersimpan (kelima layout ikut tersimpan)")
+        ok("project tersimpan (ketujuh layout ikut tersimpan)")
     else:
         fail("project gagal disimpan")
 except Exception as e:

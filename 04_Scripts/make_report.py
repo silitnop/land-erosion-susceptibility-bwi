@@ -17,11 +17,16 @@ import pyogrio
 from PIL import Image
 
 ap = argparse.ArgumentParser()
-ap.add_argument("--nama", default="[Nama Mahasiswa]")
-ap.add_argument("--nim", default="[NIM]")
+ap.add_argument("--nama", default="Sultan Naufal Ghatfan El Anwary")
+ap.add_argument("--nim", default="2802459241")
+ap.add_argument("--kelas", default="LB01")
+ap.add_argument("--out", default="laporan_GIS_Sultan",
+                help="nama berkas keluaran tanpa ekstensi di 03_Output/Report")
 ARGS = ap.parse_args()
 NAMA = ARGS.nama
 NIM = ARGS.nim
+KELAS = ARGS.kelas
+OUT_BASE = ARGS.out
 
 BASE = Path(__file__).resolve().parents[1]
 TAB = BASE / "03_Output" / "Tables"
@@ -49,6 +54,23 @@ def n2(x):
     return s.replace(",", "X").replace(".", ",").replace("X", ".")
 
 
+from decimal import Decimal, ROUND_HALF_UP
+
+
+def d1(x):
+    q = Decimal(str(x)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    return f"{q:,.1f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def d2(x):
+    q = Decimal(str(x)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return f"{q:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def pcsv(s):
+    return str(s).replace(".", ",")
+
+
 # ------------------------------------------------------------------ data
 def read_csv(name):
     with open(os.path.join(TAB, name), encoding="utf-8-sig") as fh:
@@ -60,6 +82,12 @@ tab2 = read_csv("tab2_rain_slope.csv")
 tab3 = read_csv("tab3_esi_kec.csv")
 tab4 = read_csv("tab4_pop_esi.csv")
 tab5 = read_csv("tab5_pop_high_kec.csv")
+tab7b = read_csv("tab7b_elevasi_area.csv")
+tab7c = read_csv("tab7c_aspect_area.csv")
+tab6sens = read_csv("tab6_sensitivitas_permukiman.csv")
+ELEV = {r["kelas"]: r for r in tab7b}
+ASPEK = {r["kelas"]: r for r in tab7c}
+SENS = {r["skor_permukiman"]: r for r in tab6sens}
 
 KEC_DF = pyogrio.read_dataframe(
     os.path.join(BASE, r"01_Prepared\Vector\bwi_kec.gpkg"),
@@ -127,6 +155,22 @@ cap.ParagraphFormat.SpaceBefore = 4
 cap.ParagraphFormat.SpaceAfter = 10
 cap.ParagraphFormat.LineSpacingRule = 0
 
+CUSTOM_STYLES = {}
+for nm in ("Caption Gambar", "Caption Tabel"):
+    st = styles.Add(nm, 1)
+    st.Font.Name = "Times New Roman"
+    st.Font.Size = 9
+    st.Font.Italic = False
+    st.Font.Color = 0
+    st.ParagraphFormat.Alignment = 1
+    st.ParagraphFormat.FirstLineIndent = 0
+    st.ParagraphFormat.SpaceBefore = 4
+    st.ParagraphFormat.SpaceAfter = 10
+    st.ParagraphFormat.LineSpacingRule = 0
+    CUSTOM_STYLES[nm] = st
+for _i in range(1, styles.Count + 1):
+    _ = styles(_i).NameLocal
+
 for nm in ("List Bullet", "List Bullet 2"):
     st = styles(nm)
     st.Font.Name = "Times New Roman"
@@ -145,7 +189,7 @@ def P(text="", style=None, bold=False, italic=False, size=None, align=None,
     p = _last_par()
     if text:
         p.Range.Text = text
-    st = styles(style) if style else styles("Normal")
+    st = CUSTOM_STYLES.get(style) if style in CUSTOM_STYLES else (styles(style) if style else styles("Normal"))
     p.Style = st
     if bold:
         p.Range.Font.Bold = True
@@ -200,13 +244,36 @@ def PAGEBREAK():
     rng.InsertBreak(7)
 
 
-def CAPTION(text, keep=False):
-    p = P(text, style="Caption")
+def CAPTION(text, keep=False, kind="tabel"):
+    style = "Caption Gambar" if kind == "gambar" else "Caption Tabel"
+    p = P(text, style=style)
     p.Format.KeepWithNext = keep
+    # TC field tersembunyi agar caption masuk ke Daftar Gambar / Daftar Tabel
+    rng = p.Range
+    rng.Collapse(0)
+    ident = "G" if kind == "gambar" else "T"
+    safe = text.replace('"', "'")
+    doc.Fields.Add(rng, -1, 'TC "%s" \\f %s \\l 1' % (safe, ident))
     return p
 
 
-def IMG(path, width_cm, caption, max_h_cm=17.0):
+def SUMBER(text):
+    if not text:
+        return None
+    if not text.startswith("Sumber:"):
+        text = "Sumber: " + text
+    p = P(text, size=9, italic=True, align=0, indent=0, before=2, after=10)
+    p.Format.LineSpacingRule = 0
+    return p
+
+
+def CATATAN(text):
+    p = P(text, size=9, italic=True, align=0, indent=0, before=0, after=10)
+    p.Format.LineSpacingRule = 0
+    return p
+
+
+def IMG(path, width_cm, caption, max_h_cm=17.0, source=None):
     im = Image.open(path)
     ratio = im.height / im.width
     w = width_cm
@@ -231,7 +298,9 @@ def IMG(path, width_cm, caption, max_h_cm=17.0):
     shp = doc.InlineShapes.AddPicture(path, False, True, rng)
     shp.Width = w * CM
     shp.Height = h * CM
-    CAPTION(caption)
+    CAPTION(caption, keep=bool(source), kind="gambar")
+    if source:
+        SUMBER(source)
     return shp
 
 
@@ -257,9 +326,9 @@ HEAD_FILL = 235 + 235 * 256 + 235 * 65536   # abu-abu muda
 
 
 def TABLE(headers, rows, widths, aligns=None, font=8.5, total_row=False,
-          caption=None, header_fill=HEAD_FILL):
+          caption=None, header_fill=HEAD_FILL, source=None, note=None):
     if caption:
-        CAPTION(caption, keep=True)
+        CAPTION(caption, keep=True, kind="tabel")
     ncol = len(headers)
     rng = doc.Content
     rng.Collapse(0)
@@ -304,24 +373,37 @@ def TABLE(headers, rows, widths, aligns=None, font=8.5, total_row=False,
             if total_row and i == len(rows) + 1:
                 cell.Range.Font.Bold = True
                 cell.Shading.BackgroundPatternColor = 245 + 245 * 256 + 245 * 65536
+    if source:
+        SUMBER(source)
+    if note:
+        CATATAN(note)
     return tbl
 
 
 # ------------------------------------------------------------------ COVER
-cover = [
-    ("LAPORAN TUGAS", 13, True, 64, 4),
-    ("QUANTITATIVE GIS ANALYSIS", 11, False, 0, 4),
-    ("ANALISIS KERENTANAN EROSI LAHAN", 21, True, 96, 6),
-    ("(Land Erosion Susceptibility Analysis)", 12, False, 2, 6),
-    ("KABUPATEN BANYUWANGI, JAWA TIMUR", 14, True, 10, 6),
-    ("Disusun oleh:", 12, False, 126, 8),
-]
-for text, size, bold, before, after in cover:
-    P(text, size=size, bold=bold, align=1, indent=0, before=before, after=after)
-
-P(NAMA, size=14, bold=True, align=1, indent=0, before=2, after=4)
-P("NIM " + NIM, size=12, align=1, indent=0, before=0, after=0)
-P("2026", size=12, bold=True, align=1, indent=0, before=150, after=0)
+P("", align=1, indent=0, before=0, after=8)
+P("", align=1, indent=0, before=0, after=8)
+P("", align=1, indent=0, before=18, after=8)
+P("Analisis Kerentanan Erosi Lahan Kabupaten Banyuwangi, Jawa Timur Menggunakan Overlay "
+  "Berbobot dan Interpolasi Curah Hujan Berbasis Sistem Informasi Geografis",
+  size=14, bold=True, align=1, indent=0, before=0, after=8)
+P("Studi Kasus: Topik G - Land Erosion Susceptibility Analysis", bold=True,
+  align=1, indent=0, before=0, after=8)
+P("", align=1, indent=0, before=0, after=8)
+P("Quantitative GIS Analysis", size=13, bold=True, align=1, indent=0, before=0, after=8)
+P("", align=1, indent=0, before=0, after=8)
+P("Tugas Individu", bold=True, align=1, indent=0, before=0, after=8)
+P("Name:", bold=True, align=1, indent=0, before=0, after=8)
+P(NAMA, align=1, indent=0, before=0, after=8)
+P("NIM:", bold=True, align=1, indent=0, before=0, after=8)
+P(NIM, align=1, indent=0, before=0, after=8)
+P("", align=1, indent=0, before=0, after=8)
+P("Class Program: " + KELAS, bold=True, align=1, indent=0, before=0, after=8)
+P("", align=1, indent=0, before=0, after=8)
+P("UNIVERSITAS BINA NUSANTARA", size=14, bold=True, align=1, indent=0, before=0, after=8)
+P("COMPUTER SCIENCE", size=14, bold=True, align=1, indent=0, before=0, after=8)
+P("2026, ODD SEMESTER", size=14, bold=True, align=1, indent=0, before=0, after=8)
+P("", align=1, indent=0, before=150, after=0)
 PAGEBREAK()
 
 # ------------------------------------------------------------------ TOC
@@ -335,6 +417,21 @@ for nm, size in (("TOC 1", 10.5), ("TOC 2", 10.5)):
     st.Font.Size = size
     st.ParagraphFormat.SpaceAfter = 0
     st.ParagraphFormat.LineSpacingRule = 0
+P("", after=0)
+
+# ------------------------------------------------------------------ DAFTAR GAMBAR & TABEL
+PAGEBREAK()
+P("DAFTAR GAMBAR", size=14, bold=True, align=1, indent=0, before=0, after=18)
+rng = doc.Content
+rng.Collapse(0)
+doc.Fields.Add(rng, -1, 'TOC \\h \\z \\f G')
+P("", after=0)
+
+PAGEBREAK()
+P("DAFTAR TABEL", size=14, bold=True, align=1, indent=0, before=0, after=18)
+rng = doc.Content
+rng.Collapse(0)
+doc.Fields.Add(rng, -1, 'TOC \\h \\z \\f T')
 P("", after=0)
 
 # ================================================================== BAB 1
@@ -423,7 +520,7 @@ NUM([
     "dan kualitas data yang dipakai.",
     "Bab 4 Metodologi memaparkan alur analisis, penurunan setiap parameter, pembobotan, "
     "klasifikasi, dan estimasi populasi.",
-    "Bab 5 Hasil dan Pembahasan menyajikan lima peta, lima tabel, dan tiga grafik beserta "
+    "Bab 5 Hasil dan Pembahasan menyajikan tujuh peta, delapan tabel, dan empat grafik beserta "
     "interpretasi angkanya.",
     "Bab 6 Diskusi dan Interpretasi membahas pola kerentanan, kecamatan yang paling terekspos, "
     "peran tutupan lahan, uji sensitivitas, dan keterbatasan kajian.",
@@ -443,7 +540,7 @@ P("Kabupaten Banyuwangi terletak di ujung paling timur Provinsi Jawa Timur, pada
 P("Secara administratif, wilayah kajian terdiri atas 21 kecamatan setelah proses pembersihan "
   "geometri. Jumlah ini lebih sedikit dari jumlah kecamatan resmi karena data batas yang "
   "digunakan memuat beberapa poligon duplikat dan sliver. Kecamatan dengan wilayah terluas "
-  "adalah Pasanggaraan (±588 km²), Tegal Dlimo (±579 km²), dan Wongsorejo (±406 km²), sedangkan "
+  "adalah Pasanggaran (±588 km²), Tegal Dlimo (±579 km²), dan Wongsorejo (±406 km²), sedangkan "
   "kecamatan terkecil adalah Giri (±22,5 km²) dan Banyuwangi (±41 km²). Ringkasan karakteristik "
   "wilayah studi disajikan pada Tabel 1.")
 
@@ -460,14 +557,15 @@ rows = [
     ["Kelas tutupan lahan", "17 kelas (setelah masking tubuh air)"],
 ]
 TABLE(["Parameter", "Nilai"], rows, [6.5, 9.0], aligns=[0, 0], font=9.5,
-      caption="Tabel 1. Ringkasan karakteristik wilayah studi.")
+      caption="Tabel 1. Ringkasan karakteristik wilayah studi.",
+      source="DEM SRTM 30 m (2014); BIG (2008); data curah hujan simulasi, diolah.")
 
 H2("2.2  Kondisi Fisik")
 P("Bentang lahan Banyuwangi tersusun dari dataran pantai di timur dan selatan, dataran aluvial "
   "di bagian tengah, serta pegunungan dan perbukitan vulkanik di barat laut. Elevasi wilayah "
   "berkisar dari 0 m di pesisir hingga ±3.273 m di kawasan Gunung Raung. Berdasarkan DEM 30 m, "
-  "sekitar sepertiga wilayah berada di bawah 100 m, sekitar 42% berada pada 100–500 m, dan "
-  "hampir 10% berada di atas 1.000 m. Bagian utara dan barat laut dengan elevasi tinggi umumnya "
+  "35,4% wilayah berada di bawah 100 m, 43,5% berada pada 100–500 m, dan 7,4% berada di atas "
+  "1.000 m. Bagian utara dan barat laut dengan elevasi tinggi umumnya "
   "juga memiliki kemiringan lereng yang besar.")
 P("Kemiringan lereng merupakan faktor yang paling membedakan wilayah. Hasil analisis menunjukkan "
   "bahwa 65,9% wilayah tergolong datar (0–8°) dan hanya 5,5% yang tergolong curam hingga sangat "
@@ -491,7 +589,7 @@ P("Data atribut penduduk pada shapefile administrasi menunjukkan total 3.087.511
   "kecamatan, dengan kepadatan rata-rata ±864 jiwa/km². Penduduk terkonsentrasi di kecamatan "
   "perkotaan dan pesisir, seperti Giri (3.734 jiwa/km²), Cluring (3.680 jiwa/km²), Banyuwangi "
   "(3.449 jiwa/km²), Srono (2.839 jiwa/km²), dan Muncar (2.661 jiwa/km²). Sebaliknya, kecamatan "
-  "luas di bagian barat dan barat laut seperti Pasanggaraan (257 jiwa/km²), Tegal Dlimo "
+  "luas di bagian barat dan barat laut seperti Pasanggaran (257 jiwa/km²), Tegal Dlimo "
   "(309 jiwa/km²), Kalibaru (458 jiwa/km²), dan Wongsorejo (463 jiwa/km²) memiliki kepadatan "
   "rendah.")
 P("Perlu dicatat bahwa nilai penduduk pada dataset tugas bersifat dummy dan tidak sepenuhnya "
@@ -508,7 +606,8 @@ rows.append(["Total / rata-rata", n2(KEC_DF["area_km2"].sum()), n0(KEC_DF["Pendu
              n0(KEC_DF["Penduduk"].sum() / KEC_DF["area_km2"].sum())])
 TABLE(["Kecamatan", "Luas (km²)", "Penduduk (jiwa)", "Kepadatan (jiwa/km²)"], rows,
       [5.0, 3.4, 3.6, 3.5], aligns=[0, 2, 2, 2], font=8.6, total_row=True,
-      caption="Tabel 2. Luas, jumlah penduduk, dan kepadatan penduduk per kecamatan.")
+      caption="Tabel 2. Luas, jumlah penduduk, dan kepadatan penduduk per kecamatan.",
+      source="BIG (2008, penduduk dummy), diolah.")
 
 
 # ================================================================== BAB 3
@@ -521,19 +620,21 @@ P("Kajian ini menggunakan lima kelompok data yang seluruhnya berasal dari datase
 
 rows = [
     ["1", "Batas kabupaten dan kecamatan", "Administrasi/Jatim_Kab.shp, Jatim_Kec.shp",
-     "Shapefile, EPSG:4326", "Unit analisis, luas, dan atribut Penduduk"],
+     "Shapefile, EPSG:4326", "Unit analisis, luas, dan atribut Penduduk", "BIG (2008)"],
     ["2", "Model elevasi digital", "Elevasi/Jatim_Elev.tif",
-     "GeoTIFF SRTM ±30 m, EPSG:4326", "Turunan slope dan aspect"],
+     "GeoTIFF SRTM ±30 m, EPSG:4326", "Turunan slope dan aspect", "SRTM 1 arc-second (2014)"],
     ["3", "Tutupan lahan", "Lahan/Jatim_Lahan.shp",
-     "Shapefile, EPSG:4326", "Skor kerentanan tutupan lahan"],
+     "Shapefile, EPSG:4326", "Skor kerentanan tutupan lahan", "Kementerian Kehutanan (2011)"],
     ["4", "Titik curah hujan", "Rainfall/jatim_rain.csv",
-     "CSV, 3.700 titik", "Interpolasi curah hujan tahunan"],
+     "CSV, 3.700 titik", "Interpolasi curah hujan tahunan", "Data curah hujan simulasi"],
     ["5", "Sungai dan danau (opsional)", "OSM Jawa/rivers.shp, lakes.shp",
-     "Shapefile, EPSG:4326", "Tidak dipakai dalam perhitungan ESI"],
+     "Shapefile, EPSG:4326", "Tidak dipakai dalam perhitungan ESI", "OpenStreetMap (2023)"],
 ]
-TABLE(["No", "Data", "Berkas", "Format / CRS", "Kegunaan"], rows,
-      [1.0, 3.4, 4.4, 3.2, 3.5], aligns=[1, 0, 0, 0, 0], font=8.3,
-      caption="Tabel 3. Sumber data yang digunakan dalam analisis.")
+TABLE(["No", "Data", "Berkas", "Format / CRS", "Kegunaan", "Sumber"], rows,
+      [0.8, 2.7, 3.3, 2.3, 3.2, 3.2], aligns=[1, 0, 0, 0, 0, 0], font=7.8,
+      caption="Tabel 3. Sumber data yang digunakan dalam analisis.",
+      source="BIG (2008); SRTM 1 arc-second (2014); Kementerian Kehutanan (2011); "
+             "data curah hujan simulasi; OpenStreetMap (2023), diolah.")
 
 H2("3.2  Sistem Koordinat dan Resolusi")
 P("Seluruh data sumber menggunakan sistem koordinat geografis WGS 84 (EPSG:4326) dengan satuan "
@@ -570,8 +671,13 @@ BULLETS([
 
 H2("3.4  Kualitas Data dan Asumsi Awal")
 P("Beberapa keterbatasan data telah diidentifikasi sejak tahap persiapan dan perlu diingat ketika "
-  "membaca hasil. Pertama, satuan curah hujan pada file sumber tidak dinyatakan secara eksplisit; "
-  "nilai 5–501 lebih konsisten sebagai cm/tahun sehingga digunakan asumsi konversi ×10. Kedua, "
+  "membaca hasil. Pertama, brief menyatakan data curah hujan berada dalam satuan mm/tahun, tetapi "
+  "nilai pada berkas hanya berkisar 5–501. Nilai sebesar itu tidak masuk akal sebagai curah hujan "
+  "tahunan Banyuwangi (mm/tahun), sehingga dalam kajian ini nilai tersebut diperlakukan sebagai "
+  "cm/tahun dan dikonversi dengan faktor 10 agar skor curah hujan berbasis ambang absolut "
+  "(1.500–3.000 mm) tetap bermakna. Data hujan juga merupakan data simulasi untuk latihan, "
+  "sehingga hasil interpolasi dibaca sebagai keluaran latihan analisis spasial, bukan kondisi "
+  "curah hujan riil. Kedua, "
   "atribut penduduk bersifat dummy dan totalnya tidak sama dengan publikasi resmi. Ketiga, batas "
   "kecamatan pada data sumber tidak sepenuhnya bersih sehingga jumlah kecamatan menjadi 21, bukan "
   "25. Keempat, data tutupan lahan hanya mewakili satu periode dan tidak menangkap perubahan "
@@ -616,18 +722,19 @@ P("Kemiringan kemudian diklasifikasikan menjadi lima kelas yang mengikuti kelas 
   "umum dipakai dalam analisis medan, yaitu 0–8° (datar), 8–15° (landai), 15–25° (sedang), "
   "25–45° (curam), dan di atas 45° (sangat curam). Kelas 1 sampai 5 dipakai langsung sebagai skor "
   "lereng, sehingga lereng datar memperoleh skor 1 dan lereng sangat curam memperoleh skor 5.")
-P("Aspect dan kelas elevasi juga dihitung sebagai data pendukung untuk membaca konteks medan, "
-  "tetapi tidak dimasukkan ke dalam formula ESI. Aspect tidak dipakai karena arah hadap lereng "
-  "lebih berkaitan dengan kelembapan dan pola vegetasi lokal, sedangkan pengaruhnya terhadap "
-  "erosi tidak dapat dipisahkan dengan baik pada data yang tersedia. Kelas elevasi dipakai untuk "
-  "membantu interpretasi sebaran kerentanan di wilayah pegunungan.")
+P("Aspect dan kelas elevasi juga diturunkan dari DEM dan disajikan pada Subbab 5.2 dan 5.3 "
+  "sebagai informasi pendukung. Keduanya tidak dimasukkan ke dalam formula ESI: elevasi sudah "
+  "terwakili oleh lereng, sedangkan pengaruh aspect terhadap erosi tidak dapat dipisahkan dengan "
+  "baik pada data yang tersedia dan relatif kecil di lintang sekitar 8° LS.")
 
 H2("4.3  Interpolasi Curah Hujan")
 P("Curah hujan tahunan diinterpolasi dari 210 titik pengamatan ke seluruh grid 30 m. Metode utama "
   "yang dipakai adalah Inverse Distance Weighting (IDW) dengan power 2, yang menghitung nilai "
   "suatu lokasi sebagai rata-rata berbobot dari titik-titik di sekitarnya, dengan bobot "
   "berbanding terbalik terhadap kuadrat jarak. IDW dipilih karena sederhana, tidak memerlukan "
-  "asumsi distribusi, dan menghasilkan permukaan yang mudah dijelaskan.")
+  "asumsi distribusi, dan menghasilkan permukaan yang mudah dijelaskan. Data curah hujan "
+  "merupakan data simulasi untuk keperluan latihan, sehingga hasil interpolasi tidak mencerminkan "
+  "kondisi curah hujan aktual.")
 P("Untuk memastikan pilihan metode, dilakukan validasi leave-one-out cross validation (LOOCV). "
   "Setiap titik dikeluarkan satu per satu, diinterpolasi dari titik lainnya, lalu selisihnya "
   "dihitung. Metode pembanding meliputi IDW power 1, 2, dan 3, TIN linear, serta kriging "
@@ -643,14 +750,20 @@ rows = [
 ]
 TABLE(["Metode", "RMSE (mm/tahun)", "Catatan"], rows, [4.6, 3.4, 7.5],
       aligns=[0, 1, 0], font=9,
-      caption="Tabel 4. Perbandingan RMSE hasil LOOCV antar metode interpolasi.")
+      caption="Tabel 4. Perbandingan RMSE hasil LOOCV antar metode interpolasi.",
+      source="data curah hujan simulasi (210 titik), diolah.")
 
 P("Kriging memang menghasilkan RMSE sedikit lebih rendah, tetapi variogram menunjukkan nugget "
   "sekitar 80% dari sill. Artinya, variasi curah hujan pada jarak dekat sangat besar dan korelasi "
   "spasialnya lemah, sehingga permukaan kriging hampir datar dan tidak mampu membedakan wilayah. "
-  "Standar deviasi data mencapai ±1.421 mm, sehingga semua metode hanya sedikit lebih baik "
-  "daripada menebak nilai rata-rata. Dalam kondisi ini, IDW power 2 dipilih karena tetap "
-  "mempertahankan pola lokal yang masuk akal dan lebih mudah dipertanggungjawabkan secara visual.")
+  "Standar deviasi data mencapai ±1.421 mm, sedangkan RMSE seluruh metode berkisar 1.429–1.719 mm. "
+  "Artinya tidak ada metode yang lebih baik daripada sekadar memakai nilai rata-rata sebagai "
+  "prediksi: kriging hanya setara, sedangkan IDW dan TIN justru sedikit lebih buruk. Kondisi ini "
+  "wajar untuk data simulasi dengan korelasi spasial yang lemah. Karena itu pemilihan metode "
+  "tidak didasarkan pada RMSE semata, melainkan pada kemampuan mempertahankan variasi spasial. "
+  "IDW power 2 dipilih karena menghasilkan permukaan yang masih membedakan wilayah, sedangkan "
+  "kriging menghasilkan permukaan hampir datar. Hasil interpolasi dibaca sebagai keluaran latihan "
+  "analisis spasial, bukan prediksi curah hujan riil.")
 P("Hasil interpolasi kemudian dipotong ke batas kabupaten. Nilai minimum dan maksimumnya adalah "
   "52 mm dan 4.994 mm per tahun, dengan rata-rata 2.385,52 mm. Nilai sangat rendah di sekitar "
   "satu titik perlu diperlakukan sebagai outlier, sedangkan pola melingkar (bullseye) di sekitar "
@@ -676,7 +789,8 @@ rows = [
 ]
 TABLE(["Skor", "Kategori", "Kelas tutupan lahan", "Pertimbangan"], rows,
       [1.4, 2.9, 6.9, 4.3], aligns=[1, 0, 0, 0], font=8.6,
-      caption="Tabel 5. Skor kerentanan untuk 17 kelas tutupan lahan.")
+      caption="Tabel 5. Skor kerentanan untuk 17 kelas tutupan lahan.",
+      source="Kementerian Kehutanan (2011), diolah.")
 
 P("Kelas perairan, yaitu Tubuh Air, Rawa, Tambak, dan Semak/Belukar Rawa, tidak diberi skor dan "
   "dikeluarkan dari analisis. Kelas-kelas tersebut bukan permukaan tanah yang mengalami erosi, "
@@ -742,7 +856,8 @@ rows = [
 ]
 TABLE(["Tahap", "Tool QGIS", "Keluaran"], rows, [3.4, 8.2, 3.9],
       aligns=[0, 0, 0], font=8.4,
-      caption="Tabel 6. Tool QGIS yang dipakai pada setiap tahap analisis.")
+      caption="Tabel 6. Tool QGIS yang dipakai pada setiap tahap analisis.",
+      source="analisis QGIS 3.40, diolah.")
 
 P("Konsistensi grid dijaga dengan menjalankan seluruh operasi raster pada extent, resolusi, dan "
   "sistem koordinat yang sama dengan DEM 30 m. Tidak ada resampling antar tahap, sehingga posisi "
@@ -777,23 +892,93 @@ rows.append(["Total", "", "", n0(tot["piksel"]), n2(tot["luas_km2"]), n2(tot["pe
 TABLE(["Kelas", "Rentang", "Keterangan", "Piksel", "Luas (km²)", "%"], rows,
       [1.5, 2.8, 3.2, 2.9, 3.0, 2.1], aligns=[1, 1, 0, 2, 2, 2], font=9,
       total_row=True,
-      caption="Tabel 7. Luas dan persentase kelas kemiringan lereng (Table 1).")
+      caption="Tabel 7. Luas dan persentase kelas kemiringan lereng (Table 1).",
+      source="DEM SRTM 30 m (2014), diolah.")
 
 P("Sebaran spasial kelas curam sangat terkonsentrasi. Kelas 4 dan 5 sebagian besar berada di "
-  "bagian barat laut dan utara, terutama di Kecamatan Glenmore, Kalibaru, Sempu, Pasanggaraan, "
+  "bagian barat laut dan utara, terutama di Kecamatan Glenmore, Kalibaru, Sempu, Pasanggaran, "
   "dan Wongsorejo, serta sebagian Glagah dan Songgon. Wilayah tersebut berbatasan dengan kawasan "
   "Gunung Raung dan dataran tinggi Ijen. Bercak kecil juga muncul pada tebing pesisir selatan. "
   "Sebaliknya, dataran rendah di bagian tengah, timur, dan selatan hampir seluruhnya berada pada "
   "kelas 1–2.")
 P("Grafik komposisi lereng per kecamatan (Gambar 3) memperjelas pola tersebut. Kecamatan dengan "
-  "proporsi kelas curam tertinggi adalah Glagah, Kalibaru, Glenmore, Sempu, dan Pasanggaraan, "
+  "proporsi kelas curam tertinggi adalah Glagah, Kalibaru, Glenmore, Sempu, dan Pasanggaran, "
   "sedangkan kecamatan pesisir seperti Muncar, Srono, dan Cluring didominasi kelas datar. "
   "Perbedaan ini penting karena menunjukkan bahwa risiko erosi tidak tersebar merata, melainkan "
   "mengikuti konfigurasi relief.")
-IMG(os.path.join(GRA, "graph1_slope_kec.png"), 14.6,
-    "Gambar 3. Komposisi luas kelas kemiringan lereng per kecamatan (Graph 1).", max_h_cm=14.5)
+IMG(os.path.join(GRA, "graph1_slope_kec.png"), 13.5,
+    "Gambar 3. Komposisi luas kelas kemiringan lereng per kecamatan (Graph 1).", max_h_cm=13.5,
+    source="DEM SRTM 30 m (2014), diolah.")
 
-H2("5.2  Curah Hujan", newpage=True)
+# ------------------------------------------------------------------ 5.2 Elevasi
+H2("5.2  Elevasi", newpage=True)
+P("Peta kelas elevasi disajikan pada Gambar 3b (Map 1b). Elevasi wilayah dikelompokkan menjadi "
+  "lima kelas, yaitu 0–100 m, 100–500 m, 500–1.000 m, 1.000–2.000 m, dan di atas 2.000 m. Kelas "
+  "100–500 m mencakup " + d2(ELEV["2"]["luas_km2"]) + " km² (" + d1(ELEV["2"]["persen"]) + "%), "
+  "diikuti kelas 0–100 m seluas " + d2(ELEV["1"]["luas_km2"]) + " km² (" + d1(ELEV["1"]["persen"]) +
+  "%). Wilayah di atas 1.000 m mencakup " +
+  d2(Decimal(ELEV["4"]["luas_km2"]) + Decimal(ELEV["5"]["luas_km2"])) + " km² (" +
+  d1(Decimal(ELEV["4"]["persen"]) + Decimal(ELEV["5"]["persen"])) + "%) dan terkonsentrasi di "
+  "kompleks Ijen–Raung di bagian barat laut, sedangkan kelas di atas 2.000 m hanya seluas " +
+  d2(ELEV["5"]["luas_km2"]) + " km² di sekitar puncak.")
+P("Dataran rendah di bawah 100 m memanjang di pesisir timur dan selatan, yaitu Kecamatan "
+  "Banyuwangi, Muncar, Purwoharjo, Rogojampi, Bangorejo, Cluring, Srono, Kabat, dan Gambiran, "
+  "serta bagian selatan Tegal Dlimo dan Pasanggaran. Pola ini berkaitan langsung dengan sebaran "
+  "lereng pada Subbab 5.1: sebagian besar kelas lereng curam (> 25°) berada pada elevasi di atas "
+  "500 m, sedangkan dataran rendah di bawah 100 m hampir seluruhnya berlereng datar (91,6% berada "
+  "pada kelas 0–8°). Karena pengaruh elevasi terhadap erosi sudah terwakili oleh lereng, elevasi "
+  "tidak dimasukkan sebagai faktor tersendiri dalam ESI agar tidak terjadi penghitungan ganda "
+  "(double counting). Elevasi dipakai sebagai konteks untuk membaca sebaran kerentanan di wilayah "
+  "pegunungan.")
+IMG(map_crop("map1b_elev"), 15.4,
+    "Gambar 3b. Peta kelas elevasi Kabupaten Banyuwangi (Map 1b).")
+
+rows = []
+for k in ("1", "2", "3", "4", "5"):
+    r = ELEV[k]
+    rent = r["rentang"].replace("-", "–")
+    rows.append([rent, d2(r["luas_km2"]), pcsv(r["persen"])])
+rows.append(["Total", d2(ELEV["Total"]["luas_km2"]), "100,0"])
+TABLE(["Kelas elevasi", "Luas (km²)", "%"], rows, [7.0, 4.25, 4.25],
+      aligns=[0, 2, 2], font=9, total_row=True,
+      caption="Tabel 7b. Luas dan persentase kelas elevasi.",
+      source="SRTM 1 arc-second (2014), diolah.")
+
+# ------------------------------------------------------------------ 5.3 Aspect
+H2("5.3  Aspect", newpage=True)
+P("Peta kelas aspect disajikan pada Gambar 3c (Map 1c). Aspect diklasifikasikan menjadi delapan "
+  "arah mata angin ditambah kelas datar (lereng < 2°). Arah hadap lereng yang paling luas adalah "
+  "Tenggara (" + d2(ASPEK["4"]["luas_km2"]) + " km²), diikuti Timur (" + d2(ASPEK["3"]["luas_km2"]) +
+  " km²) dan Selatan (" + d2(ASPEK["5"]["luas_km2"]) + " km²), sedangkan yang paling sempit adalah "
+  "Barat Laut (" + d2(ASPEK["8"]["luas_km2"]) + " km²). Kelas datar mencakup " +
+  d2(ASPEK["9"]["luas_km2"]) + " km² (" + d1(ASPEK["9"]["persen"]) + "%) dan terkonsentrasi di "
+  "dataran rendah pesisir serta bagian selatan. Sebaran ini mengikuti kemiringan umum dataran "
+  "Banyuwangi dari kaki Ijen–Raung menuju Selat Bali dan Samudra Hindia.")
+P("Aspect tidak dimasukkan ke dalam ESI karena dua alasan. Pertama, Banyuwangi berada pada lintang "
+  "sekitar 8° LS sehingga perbedaan penyinaran antar-arah hadap kecil. Kedua, pengaruh aspect "
+  "terhadap erosi bersifat tidak langsung (melalui kelembapan dan vegetasi) dan tidak dapat "
+  "dipisahkan dengan data yang tersedia. Aspect disajikan sebagai informasi pendukung untuk "
+  "membaca konteks medan.")
+IMG(map_crop("map1c_aspect"), 15.4,
+    "Gambar 3c. Peta kelas aspect Kabupaten Banyuwangi (Map 1c).")
+
+rows = []
+for k in ("1", "2", "3", "4", "5", "6", "7", "8", "9"):
+    r = ASPEK[k]
+    arah = "Datar (lereng < 2°)" if k == "9" else r["arah"]
+    rows.append([arah, d2(r["luas_km2"]), pcsv(r["persen"])])
+rows.append(["Total", d2(ASPEK["Total"]["luas_km2"]), "100,0"])
+TABLE(["Arah", "Luas (km²)", "%"], rows, [7.0, 4.25, 4.25],
+      aligns=[0, 2, 2], font=9, total_row=True,
+      caption="Tabel 7c. Luas dan persentase kelas aspect.",
+      source="SRTM 1 arc-second (2014), diolah.")
+
+IMG(os.path.join(GRA, "graph3b_elev_aspect.png"), 14.6,
+    "Gambar 3d. Komposisi luas kelas elevasi dan aspect Kabupaten Banyuwangi (Graph 3b).",
+    max_h_cm=11.0, source="SRTM 1 arc-second (2014), diolah.")
+
+# ------------------------------------------------------------------ 5.4 Curah Hujan
+H2("5.4  Curah Hujan", newpage=True)
 P("Peta distribusi curah hujan disajikan pada Gambar 4. Hasil interpolasi IDW menunjukkan "
   "rata-rata 2.385,52 mm/tahun dengan rentang 52–4.994 mm. Sebanyak 42,2% wilayah berada pada "
   "kelas 2.000–2.500 mm, 31,5% pada 2.500–3.000 mm, 12,2% pada 1.500–2.000 mm, 8,5% di atas "
@@ -817,10 +1002,12 @@ for z in ("1", "2", "3", "4", "5"):
                  n2(r["mean"]), n1(r["min"]), n1(r["max"]), n2(r["luas_km2"])])
 TABLE(["Kelas lereng", "Rentang", "Rata-rata (mm)", "Min (mm)", "Maks (mm)", "Luas (km²)"],
       rows, [2.2, 2.6, 3.0, 2.7, 2.8, 2.9], aligns=[1, 1, 2, 2, 2, 2], font=9,
-      caption="Tabel 8. Rata-rata curah hujan per kelas kemiringan lereng (Table 2).")
+      caption="Tabel 8. Rata-rata curah hujan per kelas kemiringan lereng (Table 2).",
+      source="DEM SRTM 30 m (2014); data curah hujan simulasi, diolah.")
 
 IMG(os.path.join(GRA, "graph2_rain_slope.png"), 13.6,
-    "Gambar 5. Rata-rata curah hujan pada setiap kelas kemiringan lereng (Graph 2).", max_h_cm=11.5)
+    "Gambar 5. Rata-rata curah hujan pada setiap kelas kemiringan lereng (Graph 2).", max_h_cm=11.5,
+    source="DEM SRTM 30 m (2014); data curah hujan simulasi, diolah.")
 
 P("Pola melingkar (bullseye) di sekitar beberapa titik hujan terlihat pada peta, terutama di "
   "wilayah dengan nilai di bawah 1.500 mm. Pola ini bukan lubang data, melainkan konsekuensi "
@@ -829,7 +1016,7 @@ P("Pola melingkar (bullseye) di sekitar beberapa titik hujan terlihat pada peta,
   "keperluan pemetaan kerentanan, pola ini tidak mengubah kesimpulan utama karena pengaruh curah "
   "hujan dalam formula hanya 20%, tetapi perlu disebut sebagai keterbatasan visual.")
 
-H2("5.3  Tutupan Lahan", newpage=True)
+H2("5.5  Tutupan Lahan", newpage=True)
 P("Peta tutupan lahan disajikan pada Gambar 6. Hutan masih menempati porsi terbesar, yaitu "
   "1.108,0 km² atau 31,3% wilayah analisis. Kelompok HTI, perkebunan, dan sawah menutupi "
   "1.571,2 km² (44,4%), sehingga secara keseluruhan lahan bervegetasi mencakup lebih dari tiga "
@@ -854,7 +1041,8 @@ rows = [
 ]
 TABLE(["Skor", "Kelompok tutupan lahan", "Luas (km²)", "%"], rows,
       [1.6, 9.0, 2.8, 2.1], aligns=[1, 0, 2, 2], font=9, total_row=True,
-      caption="Tabel 9. Distribusi luas menurut skor kerentanan tutupan lahan.")
+      caption="Tabel 9. Distribusi luas menurut skor kerentanan tutupan lahan.",
+      source="Kementerian Kehutanan (2011), diolah.")
 
 P("Sebaran tutupan lahan memperlihatkan pola yang khas. Hutan terkonsentrasi di bagian barat laut "
   "dan kawasan konservasi, sedangkan sawah dan permukiman mendominasi dataran rendah tengah dan "
@@ -863,7 +1051,7 @@ P("Sebaran tutupan lahan memperlihatkan pola yang khas. Hutan terkonsentrasi di 
   "lahan kosong, atau permukaan yang baru dibuka.")
 
 P("Pola tersebut menjadi lebih jelas bila dihitung per kecamatan. Hutan terkonsentrasi di "
-  "kecamatan bagian barat: Tegal Dlimo (66,2% wilayahnya berhutan), Pasanggaraan (52,7%), "
+  "kecamatan bagian barat: Tegal Dlimo (66,2% wilayahnya berhutan), Pasanggaran (52,7%), "
   "Songgon (37,0%), Wongsorejo (30,7%), dan Glenmore (27,6%). Sebaliknya, Genteng, Gambiran, "
   "Cluring, Srono, Rogojampi, Kabat, Giri, dan Banyuwangi hampir tidak memiliki hutan karena "
   "hampir seluruh wilayahnya sudah menjadi sawah, permukiman, atau pertanian lahan kering. "
@@ -875,7 +1063,7 @@ P("Pola tersebut menjadi lebih jelas bila dihitung per kecamatan. Hutan terkonse
   "meskipun lerengnya relatif datar.")
 
 
-H2("5.4  Kerentanan Erosi")
+H2("5.6  Kerentanan Erosi")
 P("Peta kerentanan erosi hasil overlay berbobot disajikan pada Gambar 7. Kelas Sangat Rendah "
   "mencakup 481,0 km² (13,6%), Rendah 1.298,8 km² (36,7%), Sedang 807,6 km² (22,8%), Tinggi "
   "768,4 km² (21,7%), dan Sangat Tinggi 183,9 km² (5,2%). Dengan demikian, kelas Tinggi dan "
@@ -890,7 +1078,7 @@ P("Kelas Rendah mendominasi karena sebagian besar wilayah berupa dataran dengan 
   "terbuka dan curah hujan relatif tinggi. Kelas Sangat Rendah terkonsentrasi di dataran rendah "
   "dengan hutan atau perkebunan rapat.")
 P("Tabel 10 menyajikan luas setiap kelas per kecamatan. Kecamatan dengan luas kelas Tinggi dan "
-  "Sangat Tinggi terbesar adalah Wongsorejo (165,9 km²), Pasanggaraan (138,5 km²), Tegal Dlimo "
+  "Sangat Tinggi terbesar adalah Wongsorejo (165,9 km²), Pasanggaran (138,5 km²), Tegal Dlimo "
   "(130,9 km²), Kalibaru (82,4 km²), dan Glenmore (73,1 km²). Kelima kecamatan ini menyumbang "
   "sekitar 62% dari seluruh luas kelas tinggi. Namun, jika dilihat dari proporsi terhadap luas "
   "kecamatan, urutan tertinggi ditempati Glagah (42,8%), Wongsorejo (41,4%), Bangorejo (38,8%), "
@@ -900,16 +1088,26 @@ rows = []
 for k in sorted(KEC, key=lambda x: -(PIV[x]["4"] + PIV[x]["5"])):
     p = PIV[k]
     tot_k = sum(p.values())
-    rows.append([k.title()] + [n1(p[c]) for c in "12345"] +
+    cells = []
+    for c in "12345":
+        pct = 100 * p[c] / tot_k if tot_k else 0
+        cells.append(n1(p[c]) + " (" + n1(pct) + "%)")
+    rows.append([k.title()] + cells +
                 [n1(tot_k), n1(100 * (p["4"] + p["5"]) / tot_k if tot_k else 0)])
-rows.append(["Total", n1(PIV_TOT["1"]), n1(PIV_TOT["2"]), n1(PIV_TOT["3"]),
-             n1(PIV_TOT["4"]), n1(PIV_TOT["5"]), n1(LUAS_ESI),
-             n1(100 * (PIV_TOT["4"] + PIV_TOT["5"]) / LUAS_ESI)])
+cells_tot = []
+for c in "12345":
+    cells_tot.append(n1(PIV_TOT[c]) + " (" + n1(100 * PIV_TOT[c] / LUAS_ESI) + "%)")
+rows.append(["Total"] + cells_tot +
+            [n1(LUAS_ESI), n1(100 * (PIV_TOT["4"] + PIV_TOT["5"]) / LUAS_ESI)])
 TABLE(["Kecamatan", "Sangat Rendah", "Rendah", "Sedang", "Tinggi", "Sangat Tinggi",
-       "Total", "% Tinggi+"], rows,
-      [3.2, 1.85, 1.65, 1.65, 1.65, 1.9, 1.7, 1.7],
-      aligns=[0, 2, 2, 2, 2, 2, 2, 2], font=7.6, total_row=True,
-      caption="Tabel 10. Luas kelas kerentanan erosi per kecamatan dalam km² (Table 3).")
+       "Total (km²)", "% Tinggi+"], rows,
+      [2.4, 1.85, 2.05, 1.85, 1.85, 1.85, 1.8, 1.85],
+      aligns=[0, 2, 2, 2, 2, 2, 2, 2], font=7.2, total_row=True,
+      caption="Tabel 10. Luas kelas kerentanan erosi per kecamatan, km² (% luas kecamatan) (Table 3).",
+      source="DEM SRTM 30 m, Kementerian Kehutanan (2011), data curah hujan simulasi, diolah.",
+      note="Catatan: total luas Kecamatan Banyuwangi pada Tabel 10 hanya 35,5 km² dari luas "
+           "administrasi 41,04 km² karena kelas perairan (tubuh air, rawa, tambak, semak/belukar "
+           "rawa) dikeluarkan dari analisis.")
 
 P("Estimasi penduduk pada setiap kelas disajikan pada Tabel 11. Sebanyak 1.296.497 jiwa (42,61%) "
   "berada pada kelas Rendah dan 690.182 jiwa (22,69%) pada kelas Sedang. Kelas Tinggi menampung "
@@ -927,9 +1125,11 @@ for c in "12345":
 rows.append(["Total", n1(LUAS_ESI), "100,0", n0(POP_TOT), "100,0"])
 TABLE(["Kelas", "Luas (km²)", "% Luas", "Penduduk (jiwa)", "% Penduduk"], rows,
       [3.6, 2.9, 2.1, 3.6, 3.3], aligns=[0, 2, 2, 2, 2], font=9, total_row=True,
-      caption="Tabel 11. Luas dan estimasi penduduk menurut kelas kerentanan (Table 4).")
+      caption="Tabel 11. Luas dan estimasi penduduk menurut kelas kerentanan (Table 4).",
+      source="DEM SRTM 30 m; Kementerian Kehutanan (2011); data curah hujan simulasi; "
+             "BIG (2008, penduduk dummy), diolah.")
 
-H2("5.5  Sebaran Penduduk pada Kelas Tinggi", newpage=True)
+H2("5.7  Sebaran Penduduk pada Kelas Tinggi", newpage=True)
 P("Peta sebaran penduduk yang tinggal pada kelas Tinggi dan Sangat Tinggi disajikan pada "
   "Gambar 8. Peta ini menggunakan jumlah absolut per kecamatan, sehingga kecamatan luas dengan "
   "populasi besar akan tampak menonjol meskipun proporsinya tidak selalu tinggi.")
@@ -942,7 +1142,8 @@ for r in sorted(tab5, key=lambda x: -float(x["sum"])):
 rows.append(["Total", n0(3087511), n0(POP_HIGH), n1(100 * POP_HIGH / 3087511)])
 TABLE(["Kecamatan", "Penduduk", "Penduduk kelas Tinggi+", "% dari penduduk kec."],
       rows, [4.2, 3.6, 4.4, 3.3], aligns=[0, 2, 2, 2], font=8.2, total_row=True,
-      caption="Tabel 12. Jumlah dan persentase penduduk pada kelas Tinggi dan Sangat Tinggi per kecamatan (Table 5).")
+      caption="Tabel 12. Jumlah dan persentase penduduk pada kelas Tinggi dan Sangat Tinggi per kecamatan (Table 5).",
+      source="BIG (2008, penduduk dummy); hasil analisis ESI, diolah.")
 
 P("Lima kecamatan dengan jumlah penduduk kelas tinggi terbesar adalah Bangorejo (77.257 jiwa), "
   "Wongsorejo (76.887 jiwa), Glagah (55.260 jiwa), Cluring (54.794 jiwa), dan Kalipuro (51.553 "
@@ -952,7 +1153,8 @@ P("Lima kecamatan dengan jumlah penduduk kelas tinggi terbesar adalah Bangorejo 
   "hanya memiliki 5,0% penduduk pada kelas tinggi karena wilayahnya kecil, datar, dan didominasi "
   "permukiman padat dengan tutupan yang relatif rapat.")
 IMG(os.path.join(GRA, "graph3_pop_high_esi.png"), 14.2,
-    "Gambar 9. Persentase penduduk pada kelas kerentanan tinggi per kecamatan (Graph 3).", max_h_cm=14.0)
+    "Gambar 9. Persentase penduduk pada kelas kerentanan tinggi per kecamatan (Graph 3).", max_h_cm=14.0,
+    source="BIG (2008, penduduk dummy); hasil analisis ESI, diolah.")
 
 P("Perbandingan antara Tabel 10 dan Tabel 12 menunjukkan bahwa luas wilayah rentan tidak selalu "
   "sebanding dengan jumlah penduduk yang terekspos. Wongsorejo memiliki luas kelas tinggi "
@@ -972,7 +1174,7 @@ P("Kerentanan tinggi tidak tersebar merata, melainkan membentuk sabuk di bagian 
   "utama (lereng dan tutupan lahan) sama-sama bernilai tinggi. Di pesisir, lereng relatif datar "
   "tetapi tutupan lahan terbuka dan curah hujan lokal yang tinggi cukup untuk mengangkat sebagian "
   "wilayah ke kelas Tinggi.")
-P("Secara absolut, Wongsorejo, Pasanggaraan, dan Tegal Dlimo mendominasi karena wilayahnya luas. "
+P("Secara absolut, Wongsorejo, Pasanggaran, dan Tegal Dlimo mendominasi karena wilayahnya luas. "
   "Ketiganya memiliki wilayah datar yang luas, tetapi juga mengandung bagian miring dan tutupan "
   "lahan yang kurang protektif. Sebaliknya, Glagah, Kalibaru, dan Glenmore menonjol secara "
   "proporsional: lebih dari sepertiga hingga hampir separuh wilayahnya berada pada kelas tinggi. "
@@ -1014,17 +1216,23 @@ P("Pemberian skor 4 pada permukiman memang berpotensi menggelembungkan hasil. Pa
 P("Namun, efek tersebut tidak merambat ke kelas Sangat Tinggi. Kelas Sangat Tinggi hanya "
   "menampung 3,07% penduduk karena untuk mencapainya diperlukan kombinasi lereng curam atau "
   "tutupan lahan skor 5. Dengan demikian, angka 26,18% penduduk yang berhasil dialokasikan pada "
-  "kelas Tinggi dan Sangat "
-  "Tinggi sebaiknya dibaca sebagai batas atas (upper bound) eksposur, bukan angka riil. Jika "
-  "permukiman diberi skor 2–3, sebagian penduduk di dataran akan berpindah ke kelas Rendah atau "
-  "Sedang, dan proporsi penduduk terekspos kemungkinan turun menjadi sekitar 10–15%. Untuk kajian "
-  "lanjut, pemisahan kelas permukiman dari kelas pertanian lahan kering akan memperbaiki akurasi.")
+  "kelas Tinggi dan Sangat Tinggi sebaiknya dibaca sebagai batas atas (upper bound) eksposur, "
+  "bukan angka riil. Sebagai uji tambahan, skor permukiman diturunkan dari 4 menjadi 3 dan 2. "
+  "Proporsi penduduk yang berada di kelas Tinggi dan Sangat Tinggi berubah dari 26,18% menjadi "
+  + n2(SENS["3"]["proporsi_persen"]) + "% (skor 3) dan " + n2(SENS["2"]["proporsi_persen"]) +
+  "% (skor 2). Hasil ini menunjukkan bahwa skor 4 pada permukiman menggelembungkan proporsi "
+  "penduduk terekspos cukup besar, yaitu sekitar 10,9 poin persentase pada skor 3 dan 12,5 poin "
+  "persentase pada skor 2; meskipun demikian, sekitar " + n1(SENS["2"]["proporsi_persen"]) +
+  "% penduduk masih berada pada kelas Tinggi dan Sangat Tinggi akibat faktor lereng dan tutupan "
+  "lahan, sehingga angka 26,18% tetap harus dibaca sebagai batas atas eksposur, bukan angka riil. "
+  "Untuk kajian lanjut, pemisahan kelas permukiman dari kelas pertanian lahan kering akan "
+  "memperbaiki akurasi.")
 
 H2("6.5  Intervensi Apa yang Diprioritaskan?")
 P("Berdasarkan pola spasial dan besarnya eksposur, prioritas intervensi dapat diarahkan sebagai "
   "berikut.")
 BULLETS([
-    "Konservasi lereng di Glenmore, Kalibaru, Sempu, dan Pasanggaraan: terasering, guludan, "
+    "Konservasi lereng di Glenmore, Kalibaru, Sempu, dan Pasanggaran: terasering, guludan, "
     "penanaman vegetasi penutup tanah, dan agroforestri pada lereng 15–45°. Wilayah ini memiliki "
     "proporsi kelas tinggi besar dan merupakan hulu beberapa sungai.",
     "Rehabilitasi lahan terbuka dan pertanian lahan kering di Wongsorejo dan Tegal Dlimo: "
@@ -1057,9 +1265,11 @@ BULLETS([
     "Populasi bersifat dummy dan diasumsikan tersebar merata di dalam kecamatan. Penduduk "
     "sebenarnya cenderung terkonsentrasi di permukiman, sehingga estimasi area-weighted dapat "
     "melebih-lebihkan atau mengurangi eksposur pada lokasi tertentu.",
-    "Satuan curah hujan pada data sumber tidak dinyatakan secara eksplisit. Nilai 5–501 dibaca "
-    "sebagai cm/tahun dan dikonversi ke mm/tahun dengan faktor 10; bila asumsi ini salah, seluruh "
-    "nilai hujan dan skor hujan akan bergeser.",
+    "Brief menyatakan data curah hujan berada dalam satuan mm/tahun, tetapi nilai pada berkas "
+    "hanya 5–501 sehingga diperlakukan sebagai cm/tahun dan dikonversi ke mm/tahun dengan faktor "
+    "10; data hujan juga merupakan data simulasi untuk latihan. Jika nilai pada berkas memang "
+    "mm/tahun, seluruh skor hujan menjadi 1 dan faktor hujan tidak lagi membedakan wilayah; "
+    "kajian ini menganggap konversi diperlukan.",
     "Kualitas batas kecamatan tidak sepenuhnya bersih. Data awal berisi 34 poligon dengan 21 nama "
     "unik, termasuk duplikat dan sliver; penggabungan dan pemilihan poligon dominan dapat "
     "menimbulkan kesalahan kecil pada luas dan atribut penduduk.",
@@ -1081,48 +1291,23 @@ P("Dengan berbagai keterbatasan tersebut, hasil analisis tetap dapat dipakai seb
 # ================================================================== BAB 7
 H1("BAB 7  KESIMPULAN")
 
-P("Analisis kerentanan erosi lahan Kabupaten Banyuwangi menghasilkan lima kelas kerentanan "
-  "berdasarkan kombinasi kemiringan lereng (bobot 45%), tutupan lahan (35%), dan curah hujan "
-  "(20%). Sebanyak 26,9% wilayah atau 952,3 km² berada pada kelas Tinggi dan Sangat Tinggi. "
-  "Kelas Sangat Rendah mencakup 481,0 km² (13,6%), Rendah 1.298,8 km² (36,7%), dan Sedang "
-  "807,6 km² (22,8%). Sebaran kelas tinggi membentuk sabuk di bagian barat laut dan utara yang "
-  "mengikuti kaki pegunungan, serta bercak-bercak di pesisir dengan tutupan lahan terbuka.")
+P("Analisis kerentanan erosi lahan Kabupaten Banyuwangi dengan overlay berbobot lereng (45%), "
+  "tutupan lahan (35%), dan curah hujan (20%) menghasilkan 952,3 km² (26,9%) wilayah pada kelas "
+  "Tinggi dan Sangat Tinggi. Kelas ini membentuk sabuk di barat laut dan utara mengikuti kaki "
+  "pegunungan, serta bercak di pesisir dan dataran tengah-selatan yang didominasi permukiman dan "
+  "pertanian lahan kering. Secara absolut, Wongsorejo (165,9 km²), Pasanggaran (138,5 km²), dan "
+  "Tegal Dlimo (130,9 km²) paling luas, sedangkan proporsi tertinggi ada di Glagah (42,8%), "
+  "Wongsorejo (41,4%), Bangorejo (38,8%), dan Kalibaru (38,6%). Sekitar 796.571 jiwa (26,18%) "
+  "diperkirakan tinggal di kelas Tinggi dan Sangat Tinggi, terbanyak di Bangorejo, Wongsorejo, "
+  "dan Glagah. Angka ini dibaca sebagai batas atas karena skor permukiman yang tinggi.")
 
-P("Jawaban atas pertanyaan kajian dapat dirangkum sebagai berikut.")
-BULLETS([
-    "Wilayah rentan terkonsentrasi di kecamatan pegunungan barat laut dan utara, tempat lereng "
-    "miring hingga curam bertemu tutupan non-hutan, serta di dataran tengah dan selatan yang "
-    "didominasi permukiman dan pertanian lahan kering. Secara absolut, Wongsorejo (165,9 km²), "
-    "Pasanggaraan (138,5 km²), dan Tegal Dlimo (130,9 km²) menyumbang bagian terbesar, sedangkan "
-    "proporsi tertinggi terdapat di Glagah (42,8%), Wongsorejo (41,4%), Bangorejo (38,8%), dan "
-    "Kalibaru (38,6%).",
-    "Dari sisi penduduk, sekitar 796.571 jiwa atau 26,18% penduduk yang berhasil dialokasikan "
-    "tinggal pada kelas Tinggi dan Sangat Tinggi, terkonsentrasi di Bangorejo (77.257 jiwa), "
-    "Wongsorejo (76.887), Glagah (55.260), Cluring (54.794), dan Kalipuro (51.553). Kelima "
-    "kecamatan tersebut menampung 39,6% penduduk pada kelas tinggi.",
-    "Tutupan lahan yang paling meningkatkan kerentanan adalah tanah terbuka (63,6 km², skor 5) "
-    "dan kelompok pertanian lahan kering serta permukiman (427,9 km², skor 4). Sebaliknya, hutan "
-    "yang menutupi 31,3% wilayah menjadi penyeimbang utama, sehingga konversi hutan pada lereng "
-    "di atas 25° perlu dihindari.",
-    "Skor 4 pada permukiman menaikkan kelas Tinggi hingga menampung 23,11% penduduk, hampir "
-    "menyamai kelas Sedang (22,69%). Angka 26,18% karena itu lebih tepat dibaca sebagai batas "
-    "atas eksposur; bila permukiman diberi skor 2–3, proporsi penduduk terekspos diperkirakan "
-    "turun menjadi sekitar 10–15%.",
-    "Intervensi yang diprioritaskan adalah konservasi lereng di Glenmore, Kalibaru, Sempu, dan "
-    "Pasanggaraan; rehabilitasi lahan terbuka dan pertanian lahan kering di Wongsorejo dan Tegal "
-    "Dlimo; mitigasi berbasis permukiman di Bangorejo, Glagah, dan Cluring; serta pengendalian "
-    "tanah terbuka dan integrasi hasil kajian ke dalam perencanaan tata ruang.",
-])
-
-P("Hasil ini menunjukkan bahwa kebijakan konservasi perlu dibedakan menurut karakter wilayah. "
-  "Di kecamatan pegunungan, prioritasnya adalah mempertahankan hutan dan menerapkan terasering "
-  "serta agroforestri pada lereng di atas 15°. Di kecamatan datar dengan penduduk padat, "
-  "prioritasnya adalah pengelolaan limpasan permukaan dan penghijauan pekarangan. Mengingat "
-  "sejumlah keterbatasan, terutama data penduduk yang dummy, asumsi satuan curah hujan, dan "
-  "kualitas batas kecamatan, angka luas dan populasi dalam laporan ini sebaiknya dipandang "
-  "sebagai estimasi relatif untuk penentuan prioritas, bukan angka final untuk perencanaan "
-  "teknis. Validasi lapangan dan penggunaan data penduduk serta curah hujan yang lebih rapat "
-  "akan meningkatkan ketelitian pada kajian berikutnya.")
+P("Tanah terbuka dan pertanian lahan kering paling meningkatkan kerentanan, sedangkan hutan "
+  "menjadi penyeimbang utama sehingga konversi hutan pada lereng di atas 25° perlu dihindari. "
+  "Prioritas intervensi berbeda menurut wilayah: konservasi lereng di kecamatan pegunungan, "
+  "rehabilitasi lahan terbuka di Wongsorejo dan Tegal Dlimo, serta pengelolaan limpasan di "
+  "kecamatan padat penduduk seperti Bangorejo, Glagah, dan Cluring. Mengingat data penduduk dan "
+  "curah hujan bersifat dummy atau simulasi, seluruh angka merupakan estimasi relatif untuk "
+  "penentuan prioritas, bukan angka final perencanaan teknis.")
 
 # ================================================================== PUSTAKA
 H1("DAFTAR PUSTAKA")
@@ -1149,6 +1334,8 @@ P("Seluruh hasil analisis disimpan pada folder 03_Output dengan struktur berikut
 
 rows = [
     ["Peta", "map1_slope.png", "Kelas kemiringan lereng", "03_Output/Maps"],
+    ["Peta", "map1b_elev.png", "Kelas elevasi", "03_Output/Maps"],
+    ["Peta", "map1c_aspect.png", "Kelas aspect", "03_Output/Maps"],
     ["Peta", "map2_rain.png", "Distribusi curah hujan (IDW)", "03_Output/Maps"],
     ["Peta", "map3_lc.png", "Klasifikasi tutupan lahan", "03_Output/Maps"],
     ["Peta", "map4_esi.png", "Kelas kerentanan erosi", "03_Output/Maps"],
@@ -1158,15 +1345,20 @@ rows = [
     ["Tabel", "tab3_esi_kec.csv", "Luas kelas ESI per kecamatan", "03_Output/Tables"],
     ["Tabel", "tab4_pop_esi.csv", "Luas dan penduduk per kelas ESI", "03_Output/Tables"],
     ["Tabel", "tab5_pop_high_kec.csv", "Penduduk kelas tinggi per kecamatan", "03_Output/Tables"],
+    ["Tabel", "tab6_sensitivitas_permukiman.csv", "Uji sensitivitas skor permukiman", "03_Output/Tables"],
+    ["Tabel", "tab7b_elevasi_area.csv", "Luas dan % kelas elevasi", "03_Output/Tables"],
+    ["Tabel", "tab7c_aspect_area.csv", "Luas dan % kelas aspect", "03_Output/Tables"],
     ["Grafik", "graph1_slope_kec.png", "Komposisi lereng per kecamatan", "03_Output/Graphs"],
     ["Grafik", "graph2_rain_slope.png", "Hujan rata-rata per kelas lereng", "03_Output/Graphs"],
     ["Grafik", "graph3_pop_high_esi.png", "Persentase penduduk kelas tinggi", "03_Output/Graphs"],
-    ["Laporan", "laporan.docx, laporan.pdf", "Laporan lengkap", "03_Output/Report"],
-    ["Proyek", "land_erosion_bwi.qgz", "Proyek QGIS dan 5 layout peta", "03_Output/Maps"],
+    ["Grafik", "graph3b_elev_aspect.png", "Komposisi elevasi dan aspect", "03_Output/Graphs"],
+    ["Laporan", OUT_BASE + ".docx, " + OUT_BASE + ".pdf", "Laporan lengkap", "03_Output/Report"],
+    ["Proyek", "land_erosion_bwi.qgz", "Proyek QGIS dan 7 layout peta", "03_Output/Maps"],
 ]
 TABLE(["Jenis", "Berkas", "Isi", "Lokasi"], rows, [1.9, 5.4, 5.6, 2.6],
       aligns=[0, 0, 0, 0], font=8.4,
-      caption="Tabel 13. Daftar berkas output utama.")
+      caption="Tabel 13. Daftar berkas output utama.",
+      source="dokumentasi proyek, diolah.")
 
 P("Berkas raster antara (slope, kelas lereng, interpolasi hujan, skor tutupan lahan, dan ESI) "
   "tersimpan pada folder 02_Analysis, sedangkan data hasil persiapan seperti batas administrasi, "
@@ -1185,15 +1377,26 @@ footer.Range.Font.Size = 9
 footer.Range.ParagraphFormat.Alignment = 1
 
 doc.Repaginate()
-try:
-    doc.TablesOfContents(1).Update()
+# Perbarui seluruh field TOC (Daftar Isi, Daftar Gambar, Daftar Tabel)
+for _pass in range(3):
+    try:
+        for _i in range(1, doc.Fields.Count + 1):
+            try:
+                _f = doc.Fields(_i)
+                _code = str(_f.Code.Text)
+                if "TOC" in _code or "PAGE" in _code:
+                    _f.Update()
+            except Exception:
+                pass
+    except Exception as e:
+        print("Update field gagal pada pass", _pass, ":", e)
     doc.Repaginate()
-except Exception as e:
-    print("TOC update gagal:", e)
 
 os.makedirs(REP, exist_ok=True)
-docx_path = os.path.join(REP, "laporan.docx")
-pdf_path = os.path.join(REP, "laporan.pdf")
+out_docx = OUT_BASE + ".docx"
+out_pdf = OUT_BASE + ".pdf"
+docx_path = os.path.join(REP, out_docx)
+pdf_path = os.path.join(REP, out_pdf)
 doc.SaveAs2(docx_path, FileFormat=16)
 doc.SaveAs2(pdf_path, FileFormat=17)
 pages = doc.ComputeStatistics(2)
